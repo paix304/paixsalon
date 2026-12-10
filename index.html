@@ -1027,6 +1027,30 @@
       padding: 2px 10px;
     }
 
+
+    /* ============================================
+       部位の選択・オプション
+       ============================================ */
+    .part-select-wrap { margin-top: var(--space-sm); padding-left: var(--space-md); border-left: 2px solid var(--gold-dark); }
+    .part-select-wrap[hidden] { display: none; }
+    .part-label { display: block; font-size: 0.8rem; font-weight: 600; color: var(--gold-light); margin-bottom: var(--space-xs); }
+    .option-list { display: flex; flex-direction: column; gap: var(--space-sm); }
+    .option-item {
+      display: flex; align-items: center; gap: var(--space-md);
+      padding: var(--space-md) var(--space-lg);
+      background: var(--charcoal); border: 1px solid var(--slate); border-radius: var(--radius-lg);
+      cursor: pointer; transition: all var(--duration-base) var(--ease-in-out);
+    }
+    .option-item:hover { border-color: var(--gold-dark); }
+    .option-item.disabled { opacity: 0.45; cursor: not-allowed; }
+    .option-item.disabled:hover { border-color: var(--slate); }
+    .option-check { width: 20px; height: 20px; accent-color: #C9A962; flex-shrink: 0; }
+    .option-name { flex: 1; font-size: 0.95rem; color: var(--platinum); }
+    .option-price { font-family: var(--font-display); font-size: 1.05rem; font-weight: 600; color: var(--gold); white-space: nowrap; }
+    .option-hint { font-size: 0.75rem; color: var(--smoke); margin-top: var(--space-sm); }
+    .option-hint[hidden] { display: none; }
+    .confirm-row { gap: var(--space-md); }   /* メニュー名が長いときに見出しと詰まらないように */
+
     @media (max-width: 480px) {
       html { font-size: 14px; }
       .header-content { padding: var(--space-md); }
@@ -1286,7 +1310,7 @@
   <script>
     // ============================================
     // 🚀 CONFIGURATION & STATE
-    // 修正版 v7.1 - 全バグ修正済み
+    // v7.2 - 部位の選択・オプションに対応（v7.1 の修正を含む）
     // 監修: プログラムエンジニア
     // ============================================
     
@@ -1294,6 +1318,10 @@
       API_URL: 'https://script.google.com/macros/s/AKfycbxeneCCLqCgEAupeYFGrTpYO6a8mBQ0tF_oikGRAT0pl0-0XneCbR2-O3NJ_4Jmf2ExSw/exec',
       CLIENT_ID: `paix_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
     };
+
+    // オプションは、この2つのカテゴリーのメニューと一緒のときだけ選べる
+    const HAIR_CATEGORIES = ['脱毛メニュー', '各パーツ脱毛メニュー'];
+    const OPTION_CATEGORY = 'オプション';
 
     const state = {
       courses: [],
@@ -1305,7 +1333,9 @@
       step: 1,
       processing: false,
       // 🔧 FIX-1: 予約確定の二重送信防止フラグ（新規追加）
-      confirmProcessing: false
+      confirmProcessing: false,
+      menuData: null,   // 読み込んだメニュー（再描画用）
+      menuIndex: {}     // 選択肢のID → メニュー情報
     };
 
     // ============================================
@@ -1368,7 +1398,7 @@
     function syncProgress() {
       let done = 0;
       
-      if (state.courses.length > 0) done = 1;
+      if (hasMainMenu() && partsComplete()) done = 1;
       if (state.slot) done = 2;
       
       const name = document.getElementById('customerName').value.trim();
@@ -1486,21 +1516,33 @@
       }
     }
 
+    function escapeAttr(str) {
+      return escapeHtml(str).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
     function renderMenus(categories) {
+      state.menuData = categories;
+      state.menuIndex = {};
+      let seq = 0;
+
       const cfg = {
         '脱毛メニュー': { icon: '💎', title: '脱毛メニュー', desc: '' },
-        '各パーツ脱毛メニュー': { icon: '✂️', title: 'パーツ脱毛', desc: 'Sパーツ（鼻下/頬/アゴ等）Mパーツ（ヒジ上下/Vライン等）Lパーツ（腕/足/背中等）' },
+        '各パーツ脱毛メニュー': { icon: '✂️', title: 'パーツ脱毛', desc: 'S・M・Lパーツは、1部位ごとの料金です。メニューを選んだあとに、部位をお選びください。' },
         'ホワイトニング': { icon: '🦷', title: 'ホワイトニング', desc: '' }
       };
-      
-      document.getElementById('menuCategories').innerHTML = Object.entries(categories).map(([cat, items]) => {
-        const c = cfg[cat] || { icon: '📦', title: escapeHtml(cat), desc: '' };
-        const opts = items.map(m =>
-          `<option value='${JSON.stringify(m).replace(/'/g, "&#39;")}'>${escapeHtml(m.name)} ¥${Number(m.price).toLocaleString()} / ${escapeHtml(m.duration)}分</option>`
-        ).join('');
-        
+
+      const arrow = `<svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>`;
+
+      const mainHtml = Object.entries(categories).filter(([cat]) => cat !== OPTION_CATEGORY).map(([cat, items]) => {
+        const c = cfg[cat] || { icon: '📦', title: cat, desc: '' };
+        const opts = items.map(m => {
+          const id = 'm' + (seq++);
+          state.menuIndex[id] = { ...m, category: cat };
+          return `<option value="${id}">${escapeHtml(m.name)} ¥${Number(m.price).toLocaleString()} / ${escapeHtml(m.duration)}分</option>`;
+        }).join('');
+
         return `
-          <div class="menu-group">
+          <div class="menu-group" data-category="${escapeAttr(cat)}">
             <div class="menu-label">
               <span class="menu-label-icon">${c.icon}</span>
               <span class="menu-label-text">${escapeHtml(c.title)}</span>
@@ -1508,31 +1550,132 @@
             </div>
             ${c.desc ? `<p class="menu-description">${escapeHtml(c.desc)}</p>` : ''}
             <div class="select-container">
-              <select class="select-input" onchange="selectMenu(this, '${escapeHtml(cat)}')">
+              <select class="select-input menu-select" onchange="selectMenu(this)">
                 <option value="">選択してください</option>
                 ${opts}
               </select>
-              <svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M6 9l6 6 6-6"/>
-              </svg>
+              ${arrow}
+            </div>
+            <div class="part-select-wrap" hidden>
+              <label class="part-label">部位を選択（必須）</label>
+              <div class="select-container">
+                <select class="select-input part-select" onchange="selectPart(this)" aria-label="部位を選択"></select>
+                ${arrow}
+              </div>
             </div>
           </div>
         `;
       }).join('');
+
+      const optionItems = categories[OPTION_CATEGORY] || [];
+      const optionHtml = optionItems.length ? `
+          <div class="menu-group option-group" id="optionGroup" data-category="${escapeAttr(OPTION_CATEGORY)}">
+            <div class="menu-label">
+              <span class="menu-label-icon">➕</span>
+              <span class="menu-label-text">オプション</span>
+              <span class="menu-label-line"></span>
+            </div>
+            <p class="menu-description">脱毛メニューと一緒にご予約の場合のみ、追加できます。</p>
+            <div class="option-list">
+              ${optionItems.map(m => {
+                const id = 'm' + (seq++);
+                state.menuIndex[id] = { ...m, category: OPTION_CATEGORY };
+                const extra = Number(m.duration) > 0 ? ` / +${escapeHtml(m.duration)}分` : '';
+                return `
+                  <label class="option-item disabled">
+                    <input type="checkbox" class="option-check" value="${id}" onchange="toggleOption(this)" disabled>
+                    <span class="option-name">${escapeHtml(m.name)}</span>
+                    <span class="option-price">+¥${Number(m.price).toLocaleString()}${extra}</span>
+                  </label>`;
+              }).join('')}
+            </div>
+            <p class="option-hint" id="optionHint">先に「脱毛メニュー」または「パーツ脱毛」をお選びください。</p>
+          </div>
+        ` : '';
+
+      document.getElementById('menuCategories').innerHTML = mainHtml + optionHtml;
     }
 
-    function selectMenu(el, cat) {
+    function selectMenu(el) {
+      const group = el.closest('.menu-group');
+      const cat = group.dataset.category;
+      const wrap = group.querySelector('.part-select-wrap');
+      const partSel = group.querySelector('.part-select');
+
       state.courses = state.courses.filter(c => c.category !== cat);
-      
-      if (el.value) {
-        try {
-          state.courses.push({ ...JSON.parse(el.value), category: cat });
-        } catch (e) {
-          el.value = '';
-          return;
+
+      const item = el.value ? state.menuIndex[el.value] : null;
+      if (item) {
+        const course = { name: item.name, price: item.price, duration: item.duration, category: cat };
+        if (Array.isArray(item.parts) && item.parts.length > 0) {
+          // 部位の選択が必要なメニュー
+          course.needsPart = true;
+          course.part = '';
+          partSel.innerHTML = '<option value="">部位を選択してください</option>' +
+            item.parts.map(p => `<option value="${escapeAttr(p)}">${escapeHtml(p)}</option>`).join('');
+          wrap.hidden = false;
+        } else {
+          partSel.innerHTML = '';
+          wrap.hidden = true;
         }
+        state.courses.push(course);
+      } else {
+        partSel.innerHTML = '';
+        wrap.hidden = true;
       }
-      
+
+      syncOptions();
+      calcDuration();
+    }
+
+    function selectPart(el) {
+      const cat = el.closest('.menu-group').dataset.category;
+      const course = state.courses.find(c => c.category === cat);
+      if (course) course.part = el.value;
+      syncProgress();
+      syncButton();
+    }
+
+    // オプションは、脱毛メニュー（脱毛メニュー／パーツ脱毛）を選んでいるときだけ選べる
+    function hasHairMenu() {
+      return state.courses.some(c => HAIR_CATEGORIES.includes(c.category));
+    }
+
+    function hasMainMenu() {
+      return state.courses.some(c => c.category !== OPTION_CATEGORY);
+    }
+
+    function partsComplete() {
+      return state.courses.every(c => !c.needsPart || c.part);
+    }
+
+    function courseLabel(c) {
+      return c.part ? `${c.name}：${c.part}` : c.name;
+    }
+
+    function syncOptions() {
+      const enabled = hasHairMenu();
+      document.querySelectorAll('.option-check').forEach(ch => {
+        ch.disabled = !enabled;
+        if (!enabled) ch.checked = false;
+        ch.closest('.option-item').classList.toggle('disabled', !enabled);
+      });
+      if (!enabled) {
+        state.courses = state.courses.filter(c => c.category !== OPTION_CATEGORY);
+      }
+      const hint = document.getElementById('optionHint');
+      if (hint) hint.hidden = enabled;
+    }
+
+    function toggleOption(el) {
+      const item = state.menuIndex[el.value];
+      if (!item) return;
+      state.courses = state.courses.filter(c => !(c.category === OPTION_CATEGORY && c.name === item.name));
+      if (el.checked && hasHairMenu()) {
+        state.courses.push({ name: item.name, price: item.price, duration: item.duration, category: OPTION_CATEGORY });
+      } else {
+        el.checked = false;
+      }
       calcDuration();
     }
 
@@ -1780,7 +1923,7 @@
     function syncButton() {
       const name = document.getElementById('customerName').value.trim();
       const phone = document.getElementById('phone').value.trim();
-      const ok = state.courses.length > 0 && state.slot && name && phone;
+      const ok = hasMainMenu() && partsComplete() && state.slot && name && phone;
       document.getElementById('reserveButton').disabled = !ok;
     }
 
@@ -1794,7 +1937,8 @@
       
       if (!name) { toast('お名前を入力してください', 'error'); return false; }
       if (!phone) { toast('電話番号を入力してください', 'error'); return false; }
-      if (!state.courses.length) { toast('コースを選択してください', 'error'); return false; }
+      if (!hasMainMenu()) { toast('コースを選択してください', 'error'); return false; }
+      if (!partsComplete()) { toast('部位を選択してください', 'error'); return false; }
       if (!state.slot) { toast('日時を選択してください', 'error'); return false; }
       
       return true;
@@ -1824,7 +1968,7 @@
         <div class="confirm-row">
           <span class="confirm-key">コース</span>
           <span class="confirm-val">
-            <ul class="course-items">${state.courses.map(c => `<li>${escapeHtml(c.name)} (${escapeHtml(c.duration)}分)</li>`).join('')}</ul>
+            <ul class="course-items">${state.courses.map(c => `<li>${escapeHtml(courseLabel(c))}${c.duration > 0 ? ` (${escapeHtml(c.duration)}分)` : ''}</li>`).join('')}</ul>
           </span>
         </div>
         <div class="confirm-row"><span class="confirm-key">合計</span><span class="confirm-val">${escapeHtml(totalTime)}分 / ¥${totalPrice.toLocaleString()}</span></div>
@@ -1874,7 +2018,7 @@
         const dateTime = `${state.slot.date} ${state.slot.time}:00`;
         
         const res = await post('createReservation', {
-          selectedCourses: state.courses,
+          selectedCourses: state.courses.map(c => ({ name: c.name, part: c.part || '', price: c.price, duration: c.duration, category: c.category })),
           selectedDateTime: dateTime,
           customerName: name,
           phone,
@@ -1930,7 +2074,7 @@
         </div>
         <div class="detail-row">
           <div class="detail-label">コース</div>
-          <div class="detail-value">${state.courses.map(c => escapeHtml(c.name)).join('<br>')}</div>
+          <div class="detail-value">${state.courses.map(c => escapeHtml(courseLabel(c))).join('<br>')}</div>
         </div>
         <div class="detail-row">
           <div class="detail-label">合計</div>
@@ -2046,7 +2190,7 @@
       state.weekOffset = 0;
       state.confirmProcessing = false; // 🔧 FIX-1: フラグもリセット
       
-      document.querySelectorAll('#menuCategories select').forEach(s => s.value = '');
+      if (state.menuData) renderMenus(state.menuData);   // 部位の選択・オプションも含めて初期状態に戻す
       document.getElementById('totalDuration').textContent = '0分';
       document.getElementById('totalDuration').classList.add('zero');
       document.getElementById('totalPrice').textContent = '¥0';
